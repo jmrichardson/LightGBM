@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "application/predictor.hpp"
+#include "io/feature_comparisons.hpp"
 #include <LightGBM/utils/yamc/alternate_shared_mutex.hpp>
 #include <LightGBM/utils/yamc/yamc_shared_lock.hpp>
 
@@ -968,6 +969,36 @@ int LGBM_DumpParamAliases(int64_t buffer_len,
 int LGBM_RegisterLogCallback(void (*callback)(const char*)) {
   API_BEGIN();
   Log::ResetCallBack(callback);
+  API_END();
+}
+
+int LGBM_ComparisonTransform(int32_t nrow,
+                             int32_t ncol,
+                             const double* columns,
+                             int32_t n_candidates,
+                             const int32_t* candidates,
+                             int32_t num_threads,
+                             double* output) {
+  API_BEGIN();
+  LightGBM::comparison::Transform(nrow, ncol, columns, n_candidates, candidates, num_threads, output);
+  API_END();
+}
+
+int LGBM_ComparisonScore(int32_t nrow,
+                         int32_t ncol,
+                         const double* columns,
+                         const double* gradients,
+                         const double* hessians,
+                         const int32_t* groups,
+                         int32_t n_groups,
+                         int32_t n_candidates,
+                         const int32_t* candidates,
+                         int32_t min_leaf,
+                         int32_t num_threads,
+                         double* scores) {
+  API_BEGIN();
+  LightGBM::comparison::Score(nrow, ncol, columns, gradients, hessians, groups, n_groups,
+                              n_candidates, candidates, min_leaf, num_threads, scores);
   API_END();
 }
 
