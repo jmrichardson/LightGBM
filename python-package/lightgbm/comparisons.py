@@ -7,7 +7,7 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-from .basic import _LIB, _safe_call
+from .basic import _LIB, _pandas_to_numpy, _safe_call
 
 __all__ = ["ComparisonPlan", "discover_comparisons"]
 
@@ -25,7 +25,7 @@ def _integers(array):
 
 def _take(data, rows, columns):
     if hasattr(data, "iloc"):
-        return data.iloc[rows, columns].to_numpy(dtype=np.float64, na_value=np.nan)
+        return _pandas_to_numpy(data.iloc[rows, columns], target_dtype=np.float64)
     return np.asarray(data)[rows][:, columns]
 
 
@@ -100,22 +100,29 @@ class ComparisonPlan:
         return output
 
 
-def _pair_ranks(n, ranks):
+def _pair_ends(n):
     ends = np.arange(n, dtype=np.int64)
-    ends = ends * (ends + 1) // 2
+    return ends * (ends + 1) // 2
+
+
+def _pair_ranks(ends, ranks):
     right = np.searchsorted(ends, ranks, side="right")
     return zip(ranks - ends[right - 1], right)
 
 
 def _priority_columns(matrix, gradients, hessians):
     valid_rows = np.isfinite(gradients) & np.isfinite(hessians) & (hessians > 0)
-    valid = np.isfinite(matrix) & valid_rows[:, None]
-    centered = np.zeros_like(matrix)
-    means = np.sum(matrix, axis=0, where=valid) / np.maximum(1, valid.sum(axis=0))
-    np.subtract(matrix, means, out=centered, where=valid)
     signal = np.where(valid_rows, gradients, 0.0)
-    norm = np.sqrt(np.einsum("ij,ij->j", centered, centered))
-    correlation = np.abs(np.einsum("ij,i->j", centered, signal)) / np.maximum(norm, np.finfo(float).tiny)
+    correlation = np.empty(matrix.shape[1])
+    for start in range(0, matrix.shape[1], 64):
+        columns = slice(start, start + 64)
+        block = matrix[:, columns]
+        valid = np.isfinite(block) & valid_rows[:, None]
+        centered = np.zeros_like(block)
+        means = np.sum(block, axis=0, where=valid) / np.maximum(1, valid.sum(axis=0))
+        np.subtract(block, means, out=centered, where=valid)
+        norm = np.sqrt(np.einsum("ij,ij->j", centered, centered))
+        correlation[columns] = np.abs(np.einsum("ij,i->j", centered, signal)) / np.maximum(norm, np.finfo(float).tiny)
     return np.argsort(-correlation, kind="stable")[:32].tolist()
 
 
@@ -124,7 +131,9 @@ def _sample_pairs(rng, n, budget, feature_groups, priority):
     budget = min(budget, total)
     chosen = {}
     core_size = len(priority) * (len(priority) - 1) // 2
-    for a, b in _pair_ranks(len(priority), rng.choice(core_size, min(budget // 3, core_size), replace=False)):
+    for a, b in _pair_ranks(
+        _pair_ends(len(priority)), rng.choice(core_size, min(budget // 3, core_size), replace=False)
+    ):
         chosen[tuple(sorted((priority[a], priority[b])))] = None
     if feature_groups is not None:
         groups = {}
@@ -134,13 +143,14 @@ def _sample_pairs(rng, n, budget, feature_groups, priority):
         eligible = [group for group in groups.values() if len(group) >= 2]
         sizes = [len(group) * (len(group) - 1) // 2 for group in eligible]
         ends = np.cumsum([0, *sizes], dtype=np.int64)
+        member_ends = [_pair_ends(len(group)) for group in eligible]
         for rank in rng.choice(ends[-1], min(budget // 2, ends[-1]), replace=False):
             group_id = np.searchsorted(ends, rank, side="right") - 1
             members = eligible[group_id]
-            a, b = next(_pair_ranks(len(members), np.array([rank - ends[group_id]])))
+            a, b = next(_pair_ranks(member_ends[group_id], np.array([rank - ends[group_id]])))
             chosen[(members[a], members[b])] = None
     # The extra draws account for any overlap with the within-group sample.
-    for a, b in _pair_ranks(n, rng.choice(total, budget, replace=False)):
+    for a, b in _pair_ranks(_pair_ends(n), rng.choice(total, budget, replace=False)):
         if len(chosen) == budget:
             break
         chosen[(int(a), int(b))] = None
@@ -149,7 +159,7 @@ def _sample_pairs(rng, n, budget, feature_groups, priority):
 
 def _triple_ranks(n, ranks):
     pairs_per_a = (n - 1) * (n - 2) // 2
-    for a, (b, c) in zip(ranks // pairs_per_a, _pair_ranks(n - 1, ranks % pairs_per_a)):
+    for a, (b, c) in zip(ranks // pairs_per_a, _pair_ranks(_pair_ends(n - 1), ranks % pairs_per_a)):
         yield int(a), int(b + (b >= a)), int(c + (c >= a))
 
 

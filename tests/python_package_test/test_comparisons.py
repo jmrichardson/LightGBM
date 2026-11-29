@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 import lightgbm as lgb
-from lightgbm.comparisons import ComparisonPlan, discover_comparisons
+from lightgbm.comparisons import ComparisonPlan, _doubles, _integers, discover_comparisons
 
 
 def test_transform_comparison_rules_and_preserve_missing():
@@ -84,3 +84,82 @@ def test_bounded_search_prioritizes_informative_inputs_in_a_wide_matrix():
     truth = (data[:, 2] - data[:, 31] > data[:, 29]).astype(float)
     plan = discover_comparisons(data, 0.5 - truth, np.ones(len(data)), num_threads=2)
     assert (3, 2, 29, 31) in plan.rules
+
+
+def test_difference_screen_ignores_extreme_zero_weight_rows():
+    first = np.append(np.linspace(1.0, 2.0, 200), 1e15)
+    data = np.column_stack((first, np.zeros(len(first))))
+    hessians = np.ones(len(first))
+    hessians[-1] = 0.0
+    gradients = -(first > 1.5).astype(float) * hessians
+    plan = discover_comparisons(data, gradients, hessians, triple_budget=0)
+    assert (2, 0, 1, 0) in plan.rules
+
+
+def test_difference_screen_uses_missing_direction_for_constant_values():
+    first = np.repeat([1.0, np.nan], 100)
+    data = np.column_stack((first, np.zeros(len(first))))
+    gradients = -np.isnan(first).astype(float)
+    plan = discover_comparisons(data, gradients, np.ones(len(first)), triple_budget=0)
+    assert (2, 0, 1, 0) in plan.rules
+
+
+def test_finite_split_gain_with_large_gradients_and_hessians():
+    first = np.repeat([0.0, 1.0], 100)
+    data = np.asfortranarray(np.column_stack((first, 1 - first)))
+    gradients = (first - 0.5) * 1e155
+    hessians = np.full(len(first), 1e150)
+    rule = np.array([[0, 0, 1, 0]], dtype=np.int32)
+    score = np.empty(1)
+    lgb.basic._safe_call(
+        lgb.basic._LIB.LGBM_ComparisonScore(
+            len(first),
+            2,
+            _doubles(data),
+            _doubles(gradients),
+            _doubles(hessians),
+            None,
+            0,
+            1,
+            _integers(rule),
+            16,
+            1,
+            _doubles(score),
+        )
+    )
+    assert score[0] == pytest.approx(5e161)
+
+
+def test_dataframe_column_order_and_missing_values():
+    pd = pytest.importorskip("pandas")
+    data = pd.DataFrame({"first": [1.0, 3.0, np.nan], "second": [2.0, 2.0, 1.0]})
+    plan = ComparisonPlan(2, ((0, 0, 1, 0),), ("first", "second"))
+    np.testing.assert_array_equal(plan.transform(data).ravel(), [0.0, 1.0, np.nan])
+    with pytest.raises(ValueError, match="names and order"):
+        plan.transform(data[["second", "first"]])
+
+
+def test_native_score_reports_out_of_range_groups():
+    data = np.asfortranarray([[0.0, 1.0], [1.0, 0.0]])
+    gradients = np.array([-1.0, 1.0])
+    hessians = np.ones(2)
+    groups = np.array([0, 1], dtype=np.int32)
+    rules = np.array([[0, 0, 1, 0]], dtype=np.int32)
+    scores = np.empty(2)
+    with pytest.raises(lgb.basic.LightGBMError, match="group id is out of range"):
+        lgb.basic._safe_call(
+            lgb.basic._LIB.LGBM_ComparisonScore(
+                len(data),
+                2,
+                _doubles(data),
+                _doubles(gradients),
+                _doubles(hessians),
+                _integers(groups),
+                1,
+                len(rules),
+                _integers(rules),
+                1,
+                2,
+                _doubles(scores),
+            )
+        )

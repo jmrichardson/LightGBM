@@ -54,6 +54,13 @@ inline bool IsValidOperation(int32_t operation) {
   return operation >= kGreater && operation <= kDifferenceGreater;
 }
 
+inline int ComparisonThreads(int requested) {
+  if (requested <= 0) {
+    return OMP_NUM_THREADS();
+  }
+  return LGBM_MAX_NUM_THREADS > 0 ? std::min(requested, LGBM_MAX_NUM_THREADS) : requested;
+}
+
 inline void ValidateArguments(int32_t nrow, int32_t ncol, const double* columns,
                               int32_t n_candidates, const int32_t* candidates) {
   if (nrow <= 0 || ncol <= 0 || columns == nullptr) {
@@ -111,7 +118,15 @@ inline Candidate ReadCandidate(const int32_t* descriptors, int32_t candidate_ind
 }
 
 inline double SquaredGradientOverHessian(const Statistics& statistics) {
-  return statistics.hessian > 0.0 ? statistics.gradient * statistics.gradient / statistics.hessian : 0.0;
+  if (statistics.hessian <= 0.0) {
+    return 0.0;
+  }
+  const double square = statistics.gradient * statistics.gradient;
+  if (std::isfinite(square)) {
+    return square / statistics.hessian;
+  }
+  const double scaled = statistics.gradient / std::sqrt(statistics.hessian);
+  return scaled * scaled;
 }
 
 inline double Gain(const Statistics& total, const Statistics& left,
@@ -146,7 +161,7 @@ inline void Transform(int32_t nrow, int32_t ncol, const double* columns,
   if (output == nullptr && n_candidates > 0) {
     throw std::runtime_error("comparison transform output is nullptr");
   }
-  const int threads = num_threads > 0 ? num_threads : OMP_NUM_THREADS();
+  const int threads = ComparisonThreads(num_threads);
   OMP_INIT_EX();
   #pragma omp parallel for num_threads(threads) schedule(static)
   for (int32_t candidate_index = 0; candidate_index < n_candidates; ++candidate_index) {
@@ -171,8 +186,15 @@ inline void Score(int32_t nrow, int32_t ncol, const double* columns,
       n_groups < 0 || n_groups > 8 || (n_groups > 0 && groups == nullptr)) {
     throw std::runtime_error("comparison score arguments are invalid");
   }
+  if (n_groups > 0) {
+    for (int32_t row = 0; row < nrow; ++row) {
+      if (groups[row] < 0 || groups[row] >= n_groups) {
+        throw std::runtime_error("comparison group id is out of range");
+      }
+    }
+  }
   const int32_t output_groups = n_groups + 1;
-  const int threads = num_threads > 0 ? num_threads : OMP_NUM_THREADS();
+  const int threads = ComparisonThreads(num_threads);
   OMP_INIT_EX();
   #pragma omp parallel for num_threads(threads) schedule(static)
   for (int32_t candidate_index = 0; candidate_index < n_candidates; ++candidate_index) {
@@ -185,6 +207,9 @@ inline void Score(int32_t nrow, int32_t ncol, const double* columns,
     double upper = -std::numeric_limits<double>::infinity();
     if (candidate.operation == kDifference) {
       for (int32_t row = 0; row < nrow; ++row) {
+        if (!std::isfinite(gradients[row]) || !std::isfinite(hessians[row]) || hessians[row] <= 0.0) {
+          continue;
+        }
         const double value = TransformValue(columns, nrow, candidate, row);
         if (std::isfinite(value)) {
           lower = std::min(lower, value);
@@ -201,13 +226,7 @@ inline void Score(int32_t nrow, int32_t ncol, const double* columns,
       if (!std::isfinite(gradients[row]) || !std::isfinite(hessians[row]) || hessians[row] <= 0.0) {
         continue;
       }
-      int32_t group = 0;
-      if (n_groups > 0) {
-        if (groups[row] < 0 || groups[row] >= n_groups) {
-          throw std::runtime_error("comparison group id is out of range");
-        }
-        group = groups[row] + 1;
-      }
+      const int32_t group = n_groups > 0 ? groups[row] + 1 : 0;
       const double value = TransformValue(columns, nrow, candidate, row);
       const double gradient = gradients[row];
       const double hessian = hessians[row];
@@ -242,6 +261,9 @@ inline void Score(int32_t nrow, int32_t ncol, const double* columns,
     for (int32_t group = 0; group < output_groups; ++group) {
       Statistics left;
       double best = 0.0;
+      if (bins == 1 && missing[group].count > 0) {
+        best = std::max(best, Gain(totals[group], left, min_leaf, true, missing[group]));
+      }
       for (int32_t bin = 0; bin < bins - 1; ++bin) {
         left.gradient += histograms[static_cast<size_t>(group) * bins + bin].gradient;
         left.hessian += histograms[static_cast<size_t>(group) * bins + bin].hessian;
