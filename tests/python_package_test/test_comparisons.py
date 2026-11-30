@@ -5,12 +5,18 @@ import lightgbm as lgb
 from lightgbm.comparisons import ComparisonPlan, _doubles, _integers, discover_comparisons
 
 
-def test_transform_comparison_rules_and_preserve_missing():
-    data = np.array([[3, 2, 0], [2, 3, 0], [2, 2, 0], [3, 2, 1], [np.nan, 2, 0], [3, 2, np.inf]])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("batch_size", [1, 4, 10])
+def test_transform_comparison_rules_and_preserve_missing(dtype, batch_size):
+    data = np.array([[3, 2, 0], [2, 3, 0], [2, 2, 0], [3, 2, 1], [np.nan, 2, 0], [3, 2, np.inf],
+                     [1 / 3, 0, 0]])
     rules = ((0, 0, 1, 0), (1, 0, 1, 0), (2, 0, 1, 0), (3, 0, 1, 2))
     plan = ComparisonPlan(n_features=3, rules=rules)
-    expected = [[1, 0, 1, 1], [0, 1, -1, 0], [0, 0, 0, 0], [1, 0, 1, 0], [np.nan] * 4, [1, 0, 1, np.nan]]
-    np.testing.assert_array_equal(plan.transform(data, batch_size=2), expected)
+    expected = [[1, 0, 1, 1], [0, 1, -1, 0], [0, 0, 0, 0], [1, 0, 1, 0], [np.nan] * 4, [1, 0, 1, np.nan],
+                [1, 0, 1 / 3, 1]]
+    actual = plan.transform(data, batch_size=batch_size, dtype=dtype)
+    assert actual.dtype == dtype and actual.flags.f_contiguous
+    np.testing.assert_array_equal(actual, np.array(expected, dtype=dtype))
     assert ComparisonPlan.from_json(plan.to_json()) == plan
     with pytest.raises(ValueError, match="features"):
         plan.transform(data[:, :2])

@@ -979,8 +979,29 @@ int LGBM_ComparisonTransform(int32_t nrow,
                              const int32_t* candidates,
                              int32_t num_threads,
                              double* output) {
+  return LGBM_ComparisonTransformTo(nrow, ncol, columns, n_candidates, candidates,
+                                    num_threads, C_API_DTYPE_FLOAT64, nrow, output);
+}
+
+int LGBM_ComparisonTransformTo(int32_t nrow,
+                               int32_t ncol,
+                               const double* columns,
+                               int32_t n_candidates,
+                               const int32_t* candidates,
+                               int32_t num_threads,
+                               int32_t output_type,
+                               int64_t output_stride,
+                               void* output) {
   API_BEGIN();
-  LightGBM::comparison::Transform(nrow, ncol, columns, n_candidates, candidates, num_threads, output);
+  if (output_type == C_API_DTYPE_FLOAT32) {
+    LightGBM::comparison::Transform(nrow, ncol, columns, n_candidates, candidates, num_threads,
+                                    output_stride, static_cast<float*>(output));
+  } else if (output_type == C_API_DTYPE_FLOAT64) {
+    LightGBM::comparison::Transform(nrow, ncol, columns, n_candidates, candidates, num_threads,
+                                    output_stride, static_cast<double*>(output));
+  } else {
+    throw std::runtime_error("comparison output type must be float32 or float64");
+  }
   API_END();
 }
 

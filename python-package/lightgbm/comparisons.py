@@ -7,7 +7,7 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-from .basic import _LIB, _pandas_to_numpy, _safe_call
+from .basic import _C_API_DTYPE_FLOAT32, _C_API_DTYPE_FLOAT64, _LIB, _pandas_to_numpy, _safe_call
 
 __all__ = ["ComparisonPlan", "discover_comparisons"]
 
@@ -75,6 +75,7 @@ class ComparisonPlan:
         output = np.empty((data.shape[0], len(self.rules)), dtype=dtype, order="F")
         if not self.rules:
             return output
+        output_type = _C_API_DTYPE_FLOAT32 if output.dtype == np.float32 else _C_API_DTYPE_FLOAT64
 
         rules = np.asarray(self.rules, dtype=np.int32).copy()
         operands = sorted({index for op, a, b, c in self.rules for index in ((a, b, c) if op == 3 else (a, b))})
@@ -84,19 +85,19 @@ class ComparisonPlan:
         for start in range(0, data.shape[0], batch_size):
             rows = slice(start, start + batch_size)
             matrix = np.asfortranarray(_take(data, rows, operands), dtype=np.float64)
-            block = np.empty((len(matrix), len(rules)), dtype=np.float64, order="F")
             _safe_call(
-                _LIB.LGBM_ComparisonTransform(
+                _LIB.LGBM_ComparisonTransformTo(
                     len(matrix),
                     len(operands),
                     _doubles(matrix),
                     len(rules),
                     _integers(rules),
                     num_threads,
-                    _doubles(block),
+                    output_type,
+                    ctypes.c_int64(len(output)),
+                    ctypes.c_void_p(output.ctypes.data + start * output.itemsize),
                 )
             )
-            output[rows] = block
         return output
 
 

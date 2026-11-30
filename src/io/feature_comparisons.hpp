@@ -154,12 +154,14 @@ inline double Gain(const Statistics& total, const Statistics& left,
          SquaredGradientOverHessian(total);
 }
 
+template <typename Output>
 inline void Transform(int32_t nrow, int32_t ncol, const double* columns,
                       int32_t n_candidates, const int32_t* candidates,
-                      int32_t num_threads, double* output) {
+                      int32_t num_threads, int64_t output_stride, Output* output) {
   ValidateArguments(nrow, ncol, columns, n_candidates, candidates);
-  if (output == nullptr && n_candidates > 0) {
-    throw std::runtime_error("comparison transform output is nullptr");
+  if ((output == nullptr && n_candidates > 0) || output_stride < nrow ||
+      output_stride > std::numeric_limits<int64_t>::max() / std::max<int32_t>(1, n_candidates)) {
+    throw std::runtime_error("comparison transform output or stride is invalid");
   }
   const int threads = ComparisonThreads(num_threads);
   OMP_INIT_EX();
@@ -167,9 +169,9 @@ inline void Transform(int32_t nrow, int32_t ncol, const double* columns,
   for (int32_t candidate_index = 0; candidate_index < n_candidates; ++candidate_index) {
     OMP_LOOP_EX_BEGIN();
     const Candidate candidate = ReadCandidate(candidates, candidate_index);
-    double* output_column = output + static_cast<int64_t>(candidate_index) * nrow;
+    Output* output_column = output + candidate_index * output_stride;
     for (int32_t row = 0; row < nrow; ++row) {
-      output_column[row] = TransformValue(columns, nrow, candidate, row);
+      output_column[row] = static_cast<Output>(TransformValue(columns, nrow, candidate, row));
     }
     OMP_LOOP_EX_END();
   }

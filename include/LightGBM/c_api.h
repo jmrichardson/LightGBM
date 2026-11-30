@@ -99,6 +99,29 @@ LIGHTGBM_C_EXPORT int LGBM_ComparisonTransform(int32_t nrow,
                                                 double* output);
 
 /*!
+ * \brief Materialize candidates into a caller-supplied slice of a larger matrix.
+ * \param nrow Number of consecutive rows to write in each output column.
+ * \param ncol Number of source columns.
+ * \param columns Column-major double source values.
+ * \param n_candidates Number of comparison candidates.
+ * \param candidates Descriptors with the same layout as LGBM_ComparisonTransform.
+ * \param num_threads Worker limit. A non-positive value uses LightGBM's default.
+ * \param output_type C_API_DTYPE_FLOAT32 or C_API_DTYPE_FLOAT64.
+ * \param output_stride Distance between output columns in values, at least nrow.
+ * \param[out] output Address of the first row to write in the first column.
+ * \return 0 when succeed, -1 when failure happens.
+ */
+LIGHTGBM_C_EXPORT int LGBM_ComparisonTransformTo(int32_t nrow,
+                                                  int32_t ncol,
+                                                  const double* columns,
+                                                  int32_t n_candidates,
+                                                  const int32_t* candidates,
+                                                  int32_t num_threads,
+                                                  int32_t output_type,
+                                                  int64_t output_stride,
+                                                  void* output);
+
+/*!
  * \brief Score cross-feature comparison candidates against first and second
  * order training statistics.
  *
