@@ -50,6 +50,13 @@ struct Statistics {
   }
 };
 
+struct ScreeningRow {
+  int32_t index;
+  int32_t group;
+  double gradient;
+  double hessian;
+};
+
 inline bool IsValidOperation(int32_t operation) {
   return operation >= kGreater && operation <= kDifferenceGreater;
 }
@@ -196,6 +203,20 @@ inline void Score(int32_t nrow, int32_t ncol, const double* columns,
     }
   }
   const int32_t output_groups = n_groups + 1;
+  std::vector<Statistics> totals(output_groups);
+  std::vector<ScreeningRow> active_rows;
+  active_rows.reserve(nrow);
+  for (int32_t row = 0; row < nrow; ++row) {
+    const double gradient = gradients[row];
+    const double hessian = hessians[row];
+    if (!std::isfinite(gradient) || !std::isfinite(hessian) || hessian <= 0.0) {
+      continue;
+    }
+    const int32_t group = n_groups > 0 ? groups[row] + 1 : 0;
+    active_rows.push_back({row, group, gradient, hessian});
+    totals[0].Add(gradient, hessian);
+    if (group != 0) totals[group].Add(gradient, hessian);
+  }
   const int threads = ComparisonThreads(num_threads);
   OMP_INIT_EX();
   #pragma omp parallel for num_threads(threads) schedule(static)
@@ -208,11 +229,8 @@ inline void Score(int32_t nrow, int32_t ncol, const double* columns,
     double lower = std::numeric_limits<double>::infinity();
     double upper = -std::numeric_limits<double>::infinity();
     if (candidate.operation == kDifference) {
-      for (int32_t row = 0; row < nrow; ++row) {
-        if (!std::isfinite(gradients[row]) || !std::isfinite(hessians[row]) || hessians[row] <= 0.0) {
-          continue;
-        }
-        const double value = TransformValue(columns, nrow, candidate, row);
+      for (const auto& row : active_rows) {
+        const double value = TransformValue(columns, nrow, candidate, row.index);
         if (std::isfinite(value)) {
           lower = std::min(lower, value);
           upper = std::max(upper, value);
@@ -220,20 +238,14 @@ inline void Score(int32_t nrow, int32_t ncol, const double* columns,
       }
     }
     const int32_t bins = candidate.operation == kDifference ? (lower < upper ? 64 : 1) : 2;
-    std::vector<Statistics> totals(output_groups);
     std::vector<Statistics> missing(output_groups);
     std::vector<Statistics> histograms(static_cast<size_t>(output_groups) * bins);
 
-    for (int32_t row = 0; row < nrow; ++row) {
-      if (!std::isfinite(gradients[row]) || !std::isfinite(hessians[row]) || hessians[row] <= 0.0) {
-        continue;
-      }
-      const int32_t group = n_groups > 0 ? groups[row] + 1 : 0;
-      const double value = TransformValue(columns, nrow, candidate, row);
-      const double gradient = gradients[row];
-      const double hessian = hessians[row];
-      totals[0].Add(gradient, hessian);
-      if (group != 0) totals[group].Add(gradient, hessian);
+    for (const auto& row : active_rows) {
+      const int32_t group = row.group;
+      const double value = TransformValue(columns, nrow, candidate, row.index);
+      const double gradient = row.gradient;
+      const double hessian = row.hessian;
       if (!std::isfinite(value)) {
         missing[0].Add(gradient, hessian);
         if (group != 0) missing[group].Add(gradient, hessian);

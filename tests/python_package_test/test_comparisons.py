@@ -169,3 +169,29 @@ def test_native_score_reports_out_of_range_groups():
                 _doubles(scores),
             )
         )
+
+
+def test_screening_ignores_invalid_objective_rows_for_each_candidate_and_group():
+    rng = np.random.default_rng(951)
+    data = rng.normal(size=(1200, 3))
+    data[::13, 1] = np.nan
+    gradient = rng.normal(size=len(data))
+    hessian = rng.uniform(0.5, 2, size=len(data))
+    group = np.arange(len(data), dtype=np.int32) % 3
+    gradient[::17] = np.nan
+    hessian[::19] = 0
+    hessian[::23] = np.inf
+    rules = np.array([(op, 0, 1, 2) for op in range(4)], dtype=np.int32)
+
+    def score(rows):
+        X = np.asfortranarray(data[rows])
+        values = np.empty((len(rules), 4))
+        lgb.basic._safe_call(
+            lgb.basic._LIB.LGBM_ComparisonScore(len(X), 3, _doubles(X), _doubles(gradient[rows]),
+                                                _doubles(hessian[rows]), _integers(group[rows]), 3,
+                                                len(rules), _integers(rules), 4, 2, _doubles(values))
+        )
+        return values
+
+    active = np.isfinite(gradient) & np.isfinite(hessian) & (hessian > 0)
+    np.testing.assert_array_equal(score(slice(None)), score(active))
