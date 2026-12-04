@@ -113,3 +113,38 @@ During the training, the compound scoring function ``s(x, pos)`` is fit with a s
 Similar score decomposition ideas have previously been applied for classification & pointwise ranking tasks with assumptions of binary labels and binary relevance (a.k.a. "two-tower" models, refer to the papers: `Towards Disentangling Relevance and Bias in Unbiased Learning to Rank <https://arxiv.org/abs/2212.13937>`_, `PAL: a position-bias aware learning framework for CTR prediction in live recommender systems <https://dl.acm.org/doi/10.1145/3298689.3347033>`_, `A General Framework for Debiasing in CTR Prediction <https://arxiv.org/abs/2112.02767>`_).
 In LightGBM, we adapt this idea to general pairwise Lerarning-to-Rank with arbitrary ordinal relevance labels.
 Besides, GAMs have been used in the context of explainable ML (`Accurate Intelligible Models with Pairwise Interactions <https://www.cs.cornell.edu/~yinlou/papers/lou-kdd13.pdf>`_) to linearly decompose the contribution of each feature (and possibly their pairwise interactions) to the overall score, for subsequent analysis and interpretation of their effects in the trained models.
+Experimental Comparison Search
+------------------------------
+
+The Python module ``lightgbm.comparisons`` screens numerical cross-feature
+comparisons on a bounded training sample. It supports strict comparisons
+``A > B`` and ``A < B``, differences ``A - B`` with a learned tree threshold,
+and ``A - B > C``. The selected comparisons become additional columns that
+compete for splits in the regular LightGBM learner. An optional branch ID per
+screening row allows a comparison with local gain to qualify for selection.
+
+For squared error, supply the scout model's training predictions minus the
+training labels as gradients, and ones as Hessians. For weighted squared
+error, multiply both by the row weights. Fit the scout and discover the plan on
+training rows only. Apply the frozen plan to validation and prediction data.
+
+.. code-block:: python
+
+    import numpy as np
+
+    from lightgbm import LGBMRegressor
+    from lightgbm.comparisons import discover_comparisons
+
+    scout = LGBMRegressor(n_estimators=8, num_leaves=8, verbosity=-1)
+    scout.fit(x_train, y_train)
+    plan = discover_comparisons(
+        x_train, scout.predict(x_train) - y_train, np.ones(len(y_train))
+    )
+    model = LGBMRegressor(verbosity=-1)
+    model.fit(np.column_stack((x_train, plan.transform(x_train))), y_train)
+    predictions = model.predict(np.column_stack((x_test, plan.transform(x_test))))
+
+Keep the JSON from ``plan.to_json()`` alongside the fitted model. Restore it with
+``ComparisonPlan.from_json()`` and append the same comparison columns in the
+same order during inference. Missing and non-finite operands give a missing
+comparison value. Candidate and row budgets bound the screening cost.

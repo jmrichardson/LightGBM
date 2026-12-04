@@ -73,6 +73,92 @@ LIGHTGBM_C_EXPORT int LGBM_DumpParamAliases(int64_t buffer_len,
 LIGHTGBM_C_EXPORT int LGBM_RegisterLogCallback(void (*callback)(const char*));
 
 /*!
+ * \brief Materialize bounded cross-feature comparison candidates.
+ *
+ * columns is a double, column-major matrix of shape (nrow, ncol). Each
+ * candidate occupies four int32 values in candidates: [operation, first,
+ * second, third]. Operations are 0 for first > second, 1 for first < second,
+ * 2 for first - second, and 3 for first - second > third. The third feature
+ * index is ignored by operations 0 through 2.
+ *
+ * \param nrow Number of rows.
+ * \param ncol Number of source columns.
+ * \param columns Column-major source values.
+ * \param n_candidates Number of comparison candidates.
+ * \param candidates Candidate descriptors.
+ * \param num_threads Worker limit. A non-positive value uses LightGBM's default.
+ * \param[out] output Column-major values with shape (nrow, n_candidates).
+ * \return 0 when succeed, -1 when failure happens.
+ */
+LIGHTGBM_C_EXPORT int LGBM_ComparisonTransform(int32_t nrow,
+                                                int32_t ncol,
+                                                const double* columns,
+                                                int32_t n_candidates,
+                                                const int32_t* candidates,
+                                                int32_t num_threads,
+                                                double* output);
+
+/*!
+ * \brief Materialize candidates into a caller-supplied slice of a larger matrix.
+ * \param nrow Number of consecutive rows to write in each output column.
+ * \param ncol Number of source columns.
+ * \param columns Column-major double source values.
+ * \param n_candidates Number of comparison candidates.
+ * \param candidates Descriptors with the same layout as LGBM_ComparisonTransform.
+ * \param num_threads Worker limit. A non-positive value uses LightGBM's default.
+ * \param output_type C_API_DTYPE_FLOAT32 or C_API_DTYPE_FLOAT64.
+ * \param output_stride Distance between output columns in values, at least nrow.
+ * \param[out] output Address of the first row to write in the first column.
+ * \return 0 when succeed, -1 when failure happens.
+ */
+LIGHTGBM_C_EXPORT int LGBM_ComparisonTransformTo(int32_t nrow,
+                                                  int32_t ncol,
+                                                  const double* columns,
+                                                  int32_t n_candidates,
+                                                  const int32_t* candidates,
+                                                  int32_t num_threads,
+                                                  int32_t output_type,
+                                                  int64_t output_stride,
+                                                  void* output);
+
+/*!
+ * \brief Score cross-feature comparison candidates against first and second
+ * order training statistics.
+ *
+ * The descriptor and column layouts match LGBM_ComparisonTransform. The score
+ * uses a bounded 64-bin scan for continuous differences and exact binary scans
+ * for comparison operations. scores is row-major with one global gain followed
+ * by one gain for every supplied group.
+ *
+ * \param nrow Number of rows.
+ * \param ncol Number of source columns.
+ * \param columns Column-major source values.
+ * \param gradients First-order statistics by row.
+ * \param hessians Positive second-order statistics by row.
+ * \param groups Optional zero-based group id by row.
+ * \param n_groups Number of groups, from zero through eight. Use zero when
+ * groups is null.
+ * \param n_candidates Number of comparison candidates.
+ * \param candidates Candidate descriptors.
+ * \param min_leaf Minimum finite-statistic rows in each split child.
+ * \param num_threads Worker limit. A non-positive value uses LightGBM's default.
+ * \param[out] scores Row-major output with shape (n_candidates, n_groups + 1).
+ * \return 0 when succeed, -1 when failure happens.
+ */
+LIGHTGBM_C_EXPORT int LGBM_ComparisonScore(int32_t nrow,
+                                            int32_t ncol,
+                                            const double* columns,
+                                            const double* gradients,
+                                            const double* hessians,
+                                            const int32_t* groups,
+                                            int32_t n_groups,
+                                            int32_t n_candidates,
+                                            const int32_t* candidates,
+                                            int32_t min_leaf,
+                                            int32_t num_threads,
+                                            double* scores);
+
+/*!
  * \brief Get number of samples based on parameters and total number of rows of data.
  * \param num_total_row Number of total rows
  * \param parameters Additional parameters, namely, ``bin_construct_sample_cnt`` is used to calculate returned value
